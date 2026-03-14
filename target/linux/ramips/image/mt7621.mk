@@ -3637,3 +3637,13 @@ define Device/zyxel_wsm20
   KERNEL_INITRAMFS := kernel-bin | lzma | fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb | znet-header V1.00(ABZF.0)C0
 endef
 TARGET_DEVICES += zyxel_wsm20
+
+define Device/securifi_almond-3s
+  $(Device/dsa-migration)
+  IMAGE_SIZE := 65408k
+  DEVICE_VENDOR := Securifi
+  DEVICE_MODEL := Almond 3S
+  DEVICE_PACKAGES := kmod-usb3 kmod-usb-net-qmi-wwan kmod-usb-serial-option uqmi kmod-lcd-gpio
+  SUPPORTED_DEVICES += securifi,almond-3s
+endef
+TARGET_DEVICES += securifi_almond-3s
