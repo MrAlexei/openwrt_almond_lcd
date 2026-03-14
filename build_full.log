@@ -1,0 +1,93 @@
+=== Полная очистка ===
+Checking 'true'... ok.
+Checking 'false'... ok.
+Checking 'working-make'... ok.
+Checking 'case-sensitive-fs'... ok.
+Checking 'proper-umask'... ok.
+Checking 'gcc'... updated.
+Checking 'working-gcc'... ok.
+Checking 'g++'... updated.
+Checking 'working-g++'... ok.
+Checking 'ncurses.h'... ok.
+Checking 'git'... updated.
+Checking 'rsync'... updated.
+Checking 'perl-data-dumper'... ok.
+Checking 'perl-findbin'... ok.
+Checking 'perl-file-copy'... ok.
+Checking 'perl-file-compare'... ok.
+Checking 'perl-thread-queue'... ok.
+Checking 'perl-ipc-cmd'... ok.
+Checking 'tar'... updated.
+Checking 'find'... updated.
+Checking 'bash'... updated.
+Checking 'xargs'... updated.
+Checking 'patch'... updated.
+Checking 'diff'... updated.
+Checking 'cp'... updated.
+Checking 'seq'... updated.
+Checking 'awk'... updated.
+Checking 'grep'... updated.
+Checking 'egrep'... updated.
+Checking 'getopt'... updated.
+Checking 'realpath'... updated.
+Checking 'stat'... updated.
+Checking 'gzip'... updated.
+Checking 'unzip'... updated.
+Checking 'bzip2'... updated.
+Checking 'wget'... updated.
+Checking 'install'... updated.
+Checking 'perl'... updated.
+Checking 'python'... updated.
+Checking 'python3'... updated.
+Checking 'python3-distutils'... ok.
+Checking 'python3-stdlib'... ok.
+Checking 'file'... updated.
+Checking 'which'... updated.
+Checking 'argp.h'... ok.
+Checking 'fts.h'... ok.
+Checking 'obstack.h'... ok.
+Checking 'libintl.h'... ok.
+Checking 'ldconfig-stub'... ok.
+
+
+WARNING: Makefile 'package/utils/audit/Makefile' has a dependency on 'libev', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a dependency on 'libtirpc', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a dependency on 'libtirpc', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a build dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/boot/kexec-tools/Makefile' has a dependency on 'liblzma', which does not exist
+WARNING: Makefile 'package/network/services/lldpd/Makefile' has a dependency on 'libnetsnmp', which does not exist
+WARNING: Makefile 'package/utils/policycoreutils/Makefile' has a dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/utils/policycoreutils/Makefile' has a dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/utils/policycoreutils/Makefile' has a build dependency on 'libpam', which does not exist
+make[1]: Entering directory '/mnt/sata/var/openwrt/fork/openwrt_almond'
+make[2]: Entering directory '/mnt/sata/var/openwrt/fork/openwrt_almond/scripts/config'
+# cmd_conf_cfg mconf-cflags
+  /mnt/sata/var/openwrt/fork/openwrt_almond/scripts/config/mconf-cfg.sh ./mconf-cflags ./mconf-libs ./mconf-bin; touch ./mconf-bin
+cc -O2 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600   -c -o mconf.o mconf.c
+cc -O2 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600   -c -o lxdialog/checklist.o lxdialog/checklist.c
+cc -O2 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600   -c -o lxdialog/inputbox.o lxdialog/inputbox.c
+cc -O2 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600   -c -o lxdialog/menubox.o lxdialog/menubox.c
+cc -O2 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600   -c -o lxdialog/textbox.o lxdialog/textbox.c
+cc -O2 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600   -c -o lxdialog/util.o lxdialog/util.c
+cc -O2 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600   -c -o lxdialog/yesno.o lxdialog/yesno.c
+cc   mconf.o lxdialog/checklist.o lxdialog/inputbox.o lxdialog/menubox.o lxdialog/textbox.o lxdialog/util.o lxdialog/yesno.o confdata.o expr.o lexer.lex.o menu.o parser.tab.o preprocess.o symbol.o util.o  -Wl,-Bsymbolic-functions -lncursesw -ltinfo -o mconf
+make[2]: Leaving directory '/mnt/sata/var/openwrt/fork/openwrt_almond/scripts/config'
+make[2]: Entering directory '/mnt/sata/var/openwrt/fork/openwrt_almond'
+make[2]: Leaving directory '/mnt/sata/var/openwrt/fork/openwrt_almond'
+WARNING: Makefile 'package/utils/audit/Makefile' has a dependency on 'libev', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a dependency on 'libtirpc', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a dependency on 'libtirpc', which does not exist
+WARNING: Makefile 'package/utils/busybox/Makefile' has a build dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/boot/kexec-tools/Makefile' has a dependency on 'liblzma', which does not exist
+WARNING: Makefile 'package/network/services/lldpd/Makefile' has a dependency on 'libnetsnmp', which does not exist
+WARNING: Makefile 'package/utils/policycoreutils/Makefile' has a dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/utils/policycoreutils/Makefile' has a dependency on 'libpam', which does not exist
+WARNING: Makefile 'package/utils/policycoreutils/Makefile' has a build dependency on 'libpam', which does not exist
+Error opening terminal: unknown.
+make[1]: *** [/mnt/sata/var/openwrt/fork/openwrt_almond/include/toplevel.mk:137: menuconfig] Error 1
+make[1]: Leaving directory '/mnt/sata/var/openwrt/fork/openwrt_almond'
+make: *** [/mnt/sata/var/openwrt/fork/openwrt_almond/include/toplevel.mk:95: .config] Error 2
