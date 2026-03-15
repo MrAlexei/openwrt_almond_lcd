@@ -1,0 +1,1 @@
+savedcmd_/mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/lcd_gpio.mod := printf '%s\n'   lcd_gpio.o | awk '!x[$$0]++ { print("/mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/"$$0) }' > /mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/lcd_gpio.mod

@@ -1,0 +1,1 @@
+savedcmd_/mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/Module.symvers :=  scripts/mod/modpost -M        -o /mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/Module.symvers -T /mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/modules.order -i Module.symvers -e 

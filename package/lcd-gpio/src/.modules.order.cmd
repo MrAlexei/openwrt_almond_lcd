@@ -1,0 +1,1 @@
+savedcmd_/mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/modules.order := {   echo /mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/lcd_gpio.o;   echo /mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/lcd_drv.o; :; } > /mnt/sata/var/openwrt/fork/openwrt_almond/package/lcd-gpio/src/modules.order
