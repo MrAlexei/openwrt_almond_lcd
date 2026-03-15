@@ -380,6 +380,9 @@ static int sx8650_read_xy(int *rx, int *ry)
     gw(SM0_START, 1);
     gw(SM0_CTL1, 0x8064800E); udelay(10);
 
+    pr_info("lcd_drv: I2C raw [%02X %02X %02X %02X]\n",
+            buf[0], buf[1], buf[2], buf[3]);
+
     /* 0xFFFF = no data */
     if (buf[0] == 0xFF && buf[1] == 0xFF)
         return 0;
@@ -404,32 +407,6 @@ static int sx8650_read_xy(int *rx, int *ry)
 /* check_nirq — для будущего использования когда разберёмся с GPIO 0 */
 /* static int check_nirq(void) { return (gr(0x620) & 1) == 0; } */
 
-/* Прочитать STAT регистр SX8650: cmd 0x40|0x05 = 0x45, потом read 1 byte */
-static u8 sx8650_read_stat(void)
-{
-    u8 val;
-    gw(SM0_CTL1, 0x90644042); udelay(10);
-    gw(SM0_DATA, 0x48);
-    gw(SM0_START, 0); udelay(10);
-
-    /* Write: read register cmd = 0x40 | reg 5 = 0x45 */
-    gw(SM0_DATAOUT, 0x45);
-    gw(SM0_STATUS, 0); udelay(150);
-    gw(SM0_START, 0); udelay(10);
-
-    /* Repeated start + read */
-    gw(SM0_CFG, 0xFA);
-    gw(SM0_START, 0); udelay(10);
-    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
-    gw(SM0_STATUS, 2); udelay(150); /* NACK */
-    val = gr(SM0_DATAIN) & 0xFF;
-
-    gw(SM0_START, 0); udelay(10);
-    gw(SM0_START, 1);
-    gw(SM0_CTL1, 0x8064800E); udelay(10);
-    return val;
-}
-
 /* Touch polling thread */
 static int touch_fn(void *data)
 {
@@ -437,9 +414,7 @@ static int touch_fn(void *data)
     int no_touch_count = 0;
 
     while (!kthread_should_stop()) {
-        u8 stat = sx8650_read_stat();
-        /* CONVIRQ (bit 7) = данные готовы */
-        if ((stat & 0x80) && sx8650_read_xy(&x, &y)) {
+        if (sx8650_read_xy(&x, &y)) {
             touch_x = x;
             touch_y = y;
             touch_pressed = 1;
