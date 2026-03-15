@@ -359,65 +359,67 @@ static void sx8650_hw_init(void)
 static int sx8650_read_xy(int *rx, int *ry)
 {
     int raw_x = 0, raw_y = 0;
-    u8 hx, lx, hy, ly;
+    u8 h, l;
 
-    /* CONVERT(X) = 0x88: bias X, wait POWDLY, convert */
+    /*
+     * Читаем X: cmd 0x80 = SELECT(X), потом read 2 bytes
+     * Читаем Y: cmd 0x81 = SELECT(Y), потом read 2 bytes
+     * Между ними — полный I2C stop/start цикл
+     */
+
+    /* --- Read X: cmd 0x80 --- */
     gw(SM0_CTL1, 0x90644042); udelay(10);
     gw(SM0_DATA, 0x48);
     gw(SM0_START, 0); udelay(10);
-    gw(SM0_DATAOUT, 0x88); gw(SM0_STATUS, 2); udelay(200);
-    gw(SM0_START, 0); udelay(2000); /* wait conversion */
-
-    /* Read 2 bytes X */
-    gw(SM0_DATAOUT, 0x91); gw(SM0_STATUS, 2); udelay(150);
-    gw(SM0_CFG, 0xFA); gw(SM0_START, 0); udelay(10);
+    gw(SM0_DATAOUT, 0x80);  /* SELECT(X) */
+    gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_START, 0); udelay(10);
+    gw(SM0_DATAOUT, 0x91);  /* read addr */
+    gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_CFG, 0xFA);
+    gw(SM0_START, 0); udelay(10);
     gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
     gw(SM0_STATUS, 1); udelay(150);
-    hx = gr(SM0_DATAIN) & 0xFF; udelay(150);
-    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
-    gw(SM0_STATUS, 2); udelay(150);
-    lx = gr(SM0_DATAIN) & 0xFF;
-    gw(SM0_START, 0); udelay(10); gw(SM0_START, 1);
+    h = gr(SM0_DATAIN) & 0xFF; udelay(150);
+    l = gr(SM0_DATAIN) & 0xFF; udelay(150);
+    gw(SM0_START, 0); udelay(10);
+    gw(SM0_START, 1);
     gw(SM0_CTL1, 0x8064800E); udelay(10);
 
-    /* CONVERT(Y) = 0x89 */
+    if (h != 0xFF) {
+        int ch = (h >> 4) & 7;
+        int val = ((h & 0x0F) << 8) | l;
+        if (ch == 0) raw_x = val;
+        if (ch == 1) raw_y = val;
+    }
+
+    /* --- Read Y: cmd 0x81 --- */
     gw(SM0_CTL1, 0x90644042); udelay(10);
     gw(SM0_DATA, 0x48);
     gw(SM0_START, 0); udelay(10);
-    gw(SM0_DATAOUT, 0x89); gw(SM0_STATUS, 2); udelay(200);
-    gw(SM0_START, 0); udelay(2000);
-
-    /* Read 2 bytes Y */
-    gw(SM0_DATAOUT, 0x91); gw(SM0_STATUS, 2); udelay(150);
-    gw(SM0_CFG, 0xFA); gw(SM0_START, 0); udelay(10);
+    gw(SM0_DATAOUT, 0x81);  /* SELECT(Y) */
+    gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_START, 0); udelay(10);
+    gw(SM0_DATAOUT, 0x91);
+    gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_CFG, 0xFA);
+    gw(SM0_START, 0); udelay(10);
     gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
     gw(SM0_STATUS, 1); udelay(150);
-    hy = gr(SM0_DATAIN) & 0xFF; udelay(150);
-    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
-    gw(SM0_STATUS, 2); udelay(150);
-    ly = gr(SM0_DATAIN) & 0xFF;
-    gw(SM0_START, 0); udelay(10); gw(SM0_START, 1);
+    h = gr(SM0_DATAIN) & 0xFF; udelay(150);
+    l = gr(SM0_DATAIN) & 0xFF; udelay(150);
+    gw(SM0_START, 0); udelay(10);
+    gw(SM0_START, 1);
     gw(SM0_CTL1, 0x8064800E); udelay(10);
 
-    pr_info("lcd_drv: XY [%02X %02X] [%02X %02X]\n", hx, lx, hy, ly);
-
-    if (hx == 0xFF && lx == 0xFF && hy == 0xFF && ly == 0xFF)
-        return 0;
-
-    /* Parse X */
-    if (hx != 0xFF) {
-        int ch = (hx >> 4) & 7;
-        int val = ((hx & 0x0F) << 8) | lx;
+    if (h != 0xFF) {
+        int ch = (h >> 4) & 7;
+        int val = ((h & 0x0F) << 8) | l;
         if (ch == 0) raw_x = val;
         if (ch == 1) raw_y = val;
     }
-    /* Parse Y */
-    if (hy != 0xFF) {
-        int ch = (hy >> 4) & 7;
-        int val = ((hy & 0x0F) << 8) | ly;
-        if (ch == 0) raw_x = val;
-        if (ch == 1) raw_y = val;
-    }
+
+    pr_info("lcd_drv: X=%d Y=%d\n", raw_x, raw_y);
 
     if (raw_x > 0 || raw_y > 0) {
         *rx = (raw_x > 0) ? (4096 - raw_x) * 320 / 4096 : 160;
