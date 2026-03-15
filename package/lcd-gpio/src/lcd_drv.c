@@ -18,6 +18,7 @@
 #include <linux/mm.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
+#include <linux/i2c.h>
 
 #define DEVICE_NAME  "lcd"
 #define LCD_W        320
@@ -319,22 +320,25 @@ static void sx8650_hw_init(void)
     gw(SM0_CTL1, 0x90644042);
     gw(0x928, 1);  /* SM0_D0 enable */
 
-    /* Soft Reset */
-    i2c_raw_start();
-    gw(SM0_DATAOUT, 0x1F); gw(SM0_STATUS, 0); gw(SM0_START, 0); udelay(150);
-    gw(SM0_DATAOUT, 0xDE); gw(SM0_STATUS, 0); udelay(150);
+    /* Оригинальные регистры из заводской прошивки + CONVERT(SEQ) */
+
+    /* 1. Soft Reset */
+    i2c_raw_start(); i2c_raw_write(0x1F); i2c_raw_write(0xDE); i2c_raw_stop();
     mdelay(50);
 
-    /* Из mainline sx8654.c: */
-    /* TOUCH0 = RATE_5000CPS | POWDLY_1_1MS = 0xFB */
-    i2c_raw_start(); i2c_raw_write(0x00); i2c_raw_write(0xFB); i2c_raw_stop(); udelay(150);
-    /* ChanMsk = CONV_X | CONV_Y = 0xC0 */
+    /* 2. Регистры из оригинального ядра 3.10.14 */
+    i2c_raw_start(); i2c_raw_write(0x00); i2c_raw_write(0x00); i2c_raw_stop(); udelay(150);
+    i2c_raw_start(); i2c_raw_write(0x01); i2c_raw_write(0x27); i2c_raw_stop(); udelay(150);
+    i2c_raw_start(); i2c_raw_write(0x02); i2c_raw_write(0x00); i2c_raw_stop(); udelay(150);
+    i2c_raw_start(); i2c_raw_write(0x03); i2c_raw_write(0x2D); i2c_raw_stop(); udelay(150);
     i2c_raw_start(); i2c_raw_write(0x04); i2c_raw_write(0xC0); i2c_raw_stop(); udelay(150);
 
-    /* CMD_PENTRG = 0xE0 (из mainline) */
+    /* 3. PenTrg mode (0x80 потом 0x90 как в оригинале) */
     i2c_raw_start();
-    gw(SM0_DATAOUT, 0xE0); gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_DATAOUT, 0x80); gw(SM0_STATUS, 2); udelay(150);
     gw(SM0_START, 0); udelay(150);
+    i2c_raw_start();
+    gw(SM0_DATAOUT, 0x90); gw(SM0_STATUS, 2); udelay(150);
 
     gw(SM0_CFG, 0xFA);
 
@@ -343,7 +347,7 @@ static void sx8650_hw_init(void)
     dir &= ~1;
     gw(GPIO_DIR_OFF, dir);
 
-    pr_info("lcd_drv: SX8650 init done (direct I2C)\n");
+    pr_info("lcd_drv: SX8650 init done (mainline-style v2)\n");
 }
 
 /*
@@ -354,51 +358,70 @@ static void sx8650_hw_init(void)
  */
 static int sx8650_read_xy(int *rx, int *ry)
 {
-    u8 buf[4];
-    int i;
     int raw_x = 0, raw_y = 0;
+    u8 hx, lx, hy, ly;
 
-    /* I2C Read: SA+R, then read 4 bytes */
+    /* CONVERT(X) = 0x88: bias X, wait POWDLY, convert */
     gw(SM0_CTL1, 0x90644042); udelay(10);
     gw(SM0_DATA, 0x48);
-
-    /* Переключаем в режим чтения */
-    gw(SM0_CFG, 0xFA);
-    gw(SM0_START, 0); udelay(100);
-
-    /* Читаем 4 байта: X(hi,lo), Y(hi,lo) */
-    for (i = 0; i < 4; i++) {
-        gw(SM0_START, 1); udelay(50);
-        gw(SM0_START, 1); udelay(50);
-        gw(SM0_STATUS, (i < 3) ? 1 : 2); /* ACK, last=NACK */
-        udelay(300);
-        buf[i] = gr(SM0_DATAIN) & 0xFF;
-    }
-
-    /* Stop */
     gw(SM0_START, 0); udelay(10);
-    gw(SM0_START, 1);
+    gw(SM0_DATAOUT, 0x88); gw(SM0_STATUS, 2); udelay(200);
+    gw(SM0_START, 0); udelay(2000); /* wait conversion */
+
+    /* Read 2 bytes X */
+    gw(SM0_DATAOUT, 0x91); gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_CFG, 0xFA); gw(SM0_START, 0); udelay(10);
+    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
+    gw(SM0_STATUS, 1); udelay(150);
+    hx = gr(SM0_DATAIN) & 0xFF; udelay(150);
+    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
+    gw(SM0_STATUS, 2); udelay(150);
+    lx = gr(SM0_DATAIN) & 0xFF;
+    gw(SM0_START, 0); udelay(10); gw(SM0_START, 1);
     gw(SM0_CTL1, 0x8064800E); udelay(10);
 
-    pr_info("lcd_drv: I2C raw [%02X %02X %02X %02X]\n",
-            buf[0], buf[1], buf[2], buf[3]);
+    /* CONVERT(Y) = 0x89 */
+    gw(SM0_CTL1, 0x90644042); udelay(10);
+    gw(SM0_DATA, 0x48);
+    gw(SM0_START, 0); udelay(10);
+    gw(SM0_DATAOUT, 0x89); gw(SM0_STATUS, 2); udelay(200);
+    gw(SM0_START, 0); udelay(2000);
 
-    /* 0xFFFF = no data */
-    if (buf[0] == 0xFF && buf[1] == 0xFF)
+    /* Read 2 bytes Y */
+    gw(SM0_DATAOUT, 0x91); gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_CFG, 0xFA); gw(SM0_START, 0); udelay(10);
+    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
+    gw(SM0_STATUS, 1); udelay(150);
+    hy = gr(SM0_DATAIN) & 0xFF; udelay(150);
+    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
+    gw(SM0_STATUS, 2); udelay(150);
+    ly = gr(SM0_DATAIN) & 0xFF;
+    gw(SM0_START, 0); udelay(10); gw(SM0_START, 1);
+    gw(SM0_CTL1, 0x8064800E); udelay(10);
+
+    pr_info("lcd_drv: XY [%02X %02X] [%02X %02X]\n", hx, lx, hy, ly);
+
+    if (hx == 0xFF && lx == 0xFF && hy == 0xFF && ly == 0xFF)
         return 0;
 
-    /* Parse channels */
-    for (i = 0; i < 4; i += 2) {
-        int ch = (buf[i] >> 4) & 0x07;
-        int val = ((buf[i] & 0x0F) << 8) | buf[i+1];
-        if (ch == 0) raw_x = val;  /* X */
-        if (ch == 1) raw_y = val;  /* Y */
+    /* Parse X */
+    if (hx != 0xFF) {
+        int ch = (hx >> 4) & 7;
+        int val = ((hx & 0x0F) << 8) | lx;
+        if (ch == 0) raw_x = val;
+        if (ch == 1) raw_y = val;
+    }
+    /* Parse Y */
+    if (hy != 0xFF) {
+        int ch = (hy >> 4) & 7;
+        int val = ((hy & 0x0F) << 8) | ly;
+        if (ch == 0) raw_x = val;
+        if (ch == 1) raw_y = val;
     }
 
     if (raw_x > 0 || raw_y > 0) {
         *rx = (raw_x > 0) ? (4096 - raw_x) * 320 / 4096 : 160;
         *ry = (raw_y > 0) ? raw_y * 240 / 4096 : 120;
-        pr_info("lcd_drv: X=%d Y=%d → x=%d y=%d\n", raw_x, raw_y, *rx, *ry);
         return 1;
     }
     return 0;
