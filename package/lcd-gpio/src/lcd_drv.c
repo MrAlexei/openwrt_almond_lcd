@@ -325,25 +325,16 @@ static void sx8650_hw_init(void)
     gw(SM0_DATAOUT, 0xDE); gw(SM0_STATUS, 0); udelay(150);
     mdelay(50);
 
-    /* Reg 0x00 = 0x00 */
-    i2c_raw_start(); i2c_raw_write(0x00); i2c_raw_write(0x00); i2c_raw_stop(); udelay(150);
-    /* Reg 0x01 (CTRL0) = 0x27 */
-    i2c_raw_start(); i2c_raw_write(0x01); i2c_raw_write(0x27); i2c_raw_stop(); udelay(150);
-    /* Reg 0x02 (CTRL1) = 0x00 */
-    i2c_raw_start(); i2c_raw_write(0x02); i2c_raw_write(0x00); i2c_raw_stop(); udelay(150);
-    /* Reg 0x03 (CTRL2) = 0x2D */
-    i2c_raw_start(); i2c_raw_write(0x03); i2c_raw_write(0x2D); i2c_raw_stop(); udelay(150);
-    /* Reg 0x04 (ChanMsk) = 0xF0 */
-    i2c_raw_start(); i2c_raw_write(0x04); i2c_raw_write(0xF0); i2c_raw_stop(); udelay(150);
+    /* Из mainline sx8654.c: */
+    /* TOUCH0 = RATE_5000CPS | POWDLY_1_1MS = 0xFB */
+    i2c_raw_start(); i2c_raw_write(0x00); i2c_raw_write(0xFB); i2c_raw_stop(); udelay(150);
+    /* ChanMsk = CONV_X | CONV_Y = 0xC0 */
+    i2c_raw_start(); i2c_raw_write(0x04); i2c_raw_write(0xC0); i2c_raw_stop(); udelay(150);
 
-    /* PenTrg mode */
+    /* CMD_PENTRG = 0xE0 (из mainline) */
     i2c_raw_start();
-    gw(SM0_DATAOUT, 0x80); gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_DATAOUT, 0xE0); gw(SM0_STATUS, 2); udelay(150);
     gw(SM0_START, 0); udelay(150);
-
-    /* CONDIRQ */
-    i2c_raw_start();
-    gw(SM0_DATAOUT, 0x90); gw(SM0_STATUS, 2); udelay(150);
 
     gw(SM0_CFG, 0xFA);
 
@@ -355,70 +346,50 @@ static void sx8650_hw_init(void)
     pr_info("lcd_drv: SX8650 init done (direct I2C)\n");
 }
 
-/* Прочитать один канал: cmd = 0x80 | (chan << 4) | 0x01 */
-static int i2c_read_channel(u8 chan_cmd, u8 *hi, u8 *lo)
+/*
+ * I2C Read Channels (даташит Figure 26):
+ * В Auto mode после NIRQ — просто I2C read.
+ * Данные: X(hi,lo), Y(hi,lo) = 4 байта.
+ * Format: [0|CHAN(2:0)|D(11:8)] [D(7:0)]
+ */
+static int sx8650_read_xy(int *rx, int *ry)
 {
+    u8 buf[4];
+    int i;
+    int raw_x = 0, raw_y = 0;
+
+    /* I2C Read: SA+R, then read 4 bytes */
+    gw(SM0_CTL1, 0x90644042); udelay(10);
     gw(SM0_DATA, 0x48);
-    gw(SM0_START, 0); udelay(10);
 
-    gw(SM0_DATAOUT, chan_cmd);
-    gw(SM0_STATUS, 2); udelay(150);
-    gw(SM0_START, 0); udelay(10);
-
-    gw(SM0_DATAOUT, 0x91);  /* read */
-    gw(SM0_STATUS, 2); udelay(150);
-
+    /* Переключаем в режим чтения */
     gw(SM0_CFG, 0xFA);
-    gw(SM0_START, 0); udelay(10);
+    gw(SM0_START, 0); udelay(100);
 
-    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
-    gw(SM0_STATUS, 1); udelay(150);
-    *hi = gr(SM0_DATAIN) & 0xFF; udelay(150);
+    /* Читаем 4 байта: X(hi,lo), Y(hi,lo) */
+    for (i = 0; i < 4; i++) {
+        gw(SM0_START, 1); udelay(50);
+        gw(SM0_START, 1); udelay(50);
+        gw(SM0_STATUS, (i < 3) ? 1 : 2); /* ACK, last=NACK */
+        udelay(300);
+        buf[i] = gr(SM0_DATAIN) & 0xFF;
+    }
 
-    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
-    gw(SM0_STATUS, 2); udelay(150);
-    *lo = gr(SM0_DATAIN) & 0xFF;
-
+    /* Stop */
     gw(SM0_START, 0); udelay(10);
     gw(SM0_START, 1);
     gw(SM0_CTL1, 0x8064800E); udelay(10);
 
-    return (*hi != 0xFF || *lo != 0xFF) ? 1 : 0;
-}
+    /* 0xFFFF = no data */
+    if (buf[0] == 0xFF && buf[1] == 0xFF)
+        return 0;
 
-static int sx8650_read_xy(int *rx, int *ry)
-{
-    u8 h1, l1, h2, l2;
-    int raw_x = 0, raw_y = 0;
-
-    /*
-     * Manual mode commands (даташит Table 8):
-     * 0x81 = Manual + Read + Channel 0 (X)
-     * 0x91 = Manual + Read + Channel 1 (Y)
-     * Format: 1|MMM|CCCC where M=000(manual), C=channel+flags
-     * 0x81 = 1_000_0001 = manual, X channel
-     * 0x91 = 1_001_0001 = ??? или просто 0x81 и ch определяется ChanMsk
-     *
-     * Из реверса: cmd 0x81 читает следующий готовый канал.
-     * Два последовательных чтения дают X и Y.
-     */
-
-    /* Чтение 1: cmd 0x81 (работает, даёт Y) */
-    if (i2c_read_channel(0x81, &h1, &l1)) {
-        int ch = (h1 >> 4) & 7;
-        int val = ((h1 & 0x0F) << 8) | l1;
-        if (ch == 0) raw_x = val;
-        if (ch == 1) raw_y = val;
-    }
-
-    udelay(500);
-
-    /* Чтение 2: cmd 0x81 (повторное — может дать X) */
-    if (i2c_read_channel(0x81, &h2, &l2)) {
-        int ch = (h2 >> 4) & 7;
-        int val = ((h2 & 0x0F) << 8) | l2;
-        if (ch == 0) raw_x = val;
-        if (ch == 1) raw_y = val;
+    /* Parse channels */
+    for (i = 0; i < 4; i += 2) {
+        int ch = (buf[i] >> 4) & 0x07;
+        int val = ((buf[i] & 0x0F) << 8) | buf[i+1];
+        if (ch == 0) raw_x = val;  /* X */
+        if (ch == 1) raw_y = val;  /* Y */
     }
 
     if (raw_x > 0 || raw_y > 0) {
@@ -433,14 +404,42 @@ static int sx8650_read_xy(int *rx, int *ry)
 /* check_nirq — для будущего использования когда разберёмся с GPIO 0 */
 /* static int check_nirq(void) { return (gr(0x620) & 1) == 0; } */
 
-/* Touch polling thread — без NIRQ, просто опрашиваем SX8650 */
+/* Прочитать STAT регистр SX8650: cmd 0x40|0x05 = 0x45, потом read 1 byte */
+static u8 sx8650_read_stat(void)
+{
+    u8 val;
+    gw(SM0_CTL1, 0x90644042); udelay(10);
+    gw(SM0_DATA, 0x48);
+    gw(SM0_START, 0); udelay(10);
+
+    /* Write: read register cmd = 0x40 | reg 5 = 0x45 */
+    gw(SM0_DATAOUT, 0x45);
+    gw(SM0_STATUS, 0); udelay(150);
+    gw(SM0_START, 0); udelay(10);
+
+    /* Repeated start + read */
+    gw(SM0_CFG, 0xFA);
+    gw(SM0_START, 0); udelay(10);
+    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
+    gw(SM0_STATUS, 2); udelay(150); /* NACK */
+    val = gr(SM0_DATAIN) & 0xFF;
+
+    gw(SM0_START, 0); udelay(10);
+    gw(SM0_START, 1);
+    gw(SM0_CTL1, 0x8064800E); udelay(10);
+    return val;
+}
+
+/* Touch polling thread */
 static int touch_fn(void *data)
 {
     int x, y, was_pressed = 0;
     int no_touch_count = 0;
 
     while (!kthread_should_stop()) {
-        if (sx8650_read_xy(&x, &y)) {
+        u8 stat = sx8650_read_stat();
+        /* CONVIRQ (bit 7) = данные готовы */
+        if ((stat & 0x80) && sx8650_read_xy(&x, &y)) {
             touch_x = x;
             touch_y = y;
             touch_pressed = 1;
@@ -456,12 +455,6 @@ static int touch_fn(void *data)
                 pr_info("lcd_drv: touch UP\n");
             }
         }
-
-        /* Re-enable pen detect after each read */
-        i2c_raw_start();
-        gw(SM0_DATAOUT, 0x90);
-        gw(SM0_STATUS, 2);
-        udelay(150);
 
         msleep(50);
     }
