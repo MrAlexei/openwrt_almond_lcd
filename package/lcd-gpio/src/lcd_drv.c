@@ -269,10 +269,195 @@ static ssize_t lcd_fb_write(struct file *f, const char __user *buf,
     return cnt;
 }
 
-/* ioctl: 0=flush, 1=get info */
+/* === SX8650 Touchscreen via direct I2C palmbus === */
+
+#define SM0_CFG     0x900
+#define SM0_CLKDIV  0x904
+#define SM0_DATA    0x908
+#define SM0_DATAOUT 0x910
+#define SM0_DATAIN  0x914
+#define SM0_STATUS  0x91C
+#define SM0_START   0x920
+#define SM0_CTL1    0x940
+
+static int touch_x, touch_y;
+static int touch_pressed;
+static struct task_struct *touch_thread;
+
+static void i2c_raw_write(u8 val)
+{
+    gw(SM0_DATAOUT, val);
+    gw(SM0_STATUS, 0);
+    udelay(150);
+    gw(SM0_START, 0);
+    udelay(150);
+}
+
+static void i2c_raw_start(void)
+{
+    gw(SM0_DATA, 0x48);   /* SX8650 addr */
+    gw(SM0_START, 0);
+    udelay(150);
+}
+
+static void i2c_raw_stop(void)
+{
+    gw(SM0_STATUS, 2);    /* NACK */
+    udelay(150);
+    gw(SM0_START, 0);
+    udelay(150);
+}
+
+static void sx8650_hw_init(void)
+{
+    /* I2C controller init (from original kernel) */
+    u32 rst = gr(0x034);
+    rst |= 0x10000;  gw(0x034, rst);
+    rst &= ~0x10000; gw(0x034, rst);
+    udelay(500);
+
+    gw(SM0_CTL1, 0x90644042);
+    gw(0x928, 1);  /* SM0_D0 enable */
+
+    /* Soft Reset */
+    i2c_raw_start();
+    gw(SM0_DATAOUT, 0x1F); gw(SM0_STATUS, 0); gw(SM0_START, 0); udelay(150);
+    gw(SM0_DATAOUT, 0xDE); gw(SM0_STATUS, 0); udelay(150);
+    mdelay(50);
+
+    /* Reg 0x00 = 0x00 */
+    i2c_raw_start(); i2c_raw_write(0x00); i2c_raw_write(0x00); i2c_raw_stop(); udelay(150);
+    /* Reg 0x01 (CTRL0) = 0x27 */
+    i2c_raw_start(); i2c_raw_write(0x01); i2c_raw_write(0x27); i2c_raw_stop(); udelay(150);
+    /* Reg 0x02 (CTRL1) = 0x00 */
+    i2c_raw_start(); i2c_raw_write(0x02); i2c_raw_write(0x00); i2c_raw_stop(); udelay(150);
+    /* Reg 0x03 (CTRL2) = 0x2D */
+    i2c_raw_start(); i2c_raw_write(0x03); i2c_raw_write(0x2D); i2c_raw_stop(); udelay(150);
+    /* Reg 0x04 (ChanMsk) = 0xF0 */
+    i2c_raw_start(); i2c_raw_write(0x04); i2c_raw_write(0xF0); i2c_raw_stop(); udelay(150);
+
+    /* PenTrg mode */
+    i2c_raw_start();
+    gw(SM0_DATAOUT, 0x80); gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_START, 0); udelay(150);
+
+    /* CONDIRQ */
+    i2c_raw_start();
+    gw(SM0_DATAOUT, 0x90); gw(SM0_STATUS, 2); udelay(150);
+
+    gw(SM0_CFG, 0xFA);
+
+    /* GPIO 0 = input (NIRQ) */
+    u32 dir = gr(GPIO_DIR_OFF);
+    dir &= ~1;
+    gw(GPIO_DIR_OFF, dir);
+
+    pr_info("lcd_drv: SX8650 init done (direct I2C)\n");
+}
+
+static int sx8650_read_xy(int *rx, int *ry)
+{
+    u8 buf[4];
+    int i;
+
+    /* Read channel data: just do I2C read 4 bytes */
+    gw(SM0_DATA, 0x48);
+    gw(SM0_START, 0); udelay(10);
+
+    /* Manual convert cmd */
+    gw(SM0_DATAOUT, 0x81);
+    gw(SM0_STATUS, 2); udelay(150);
+    gw(SM0_START, 0); udelay(10);
+
+    /* Switch to read */
+    gw(SM0_DATAOUT, 0x91); /* 0x48<<1 | 1 */
+    gw(SM0_STATUS, 2); udelay(150);
+
+    gw(SM0_CFG, 0xFA);
+    gw(SM0_START, 0); udelay(10);
+
+    /* Read 4 bytes */
+    for (i = 0; i < 4; i++) {
+        gw(SM0_START, 1);
+        gw(SM0_START, 1);
+        udelay(10);
+        gw(SM0_STATUS, (i < 3) ? 1 : 2); /* ACK except last=NACK */
+        udelay(150);
+        buf[i] = gr(SM0_DATAIN) & 0xFF;
+        udelay(150);
+    }
+
+    /* Stop */
+    gw(SM0_START, 0); udelay(10);
+    gw(SM0_START, 1);
+    gw(SM0_CTL1, 0x8064800E);
+
+    if (buf[0] == 0xFF && buf[1] == 0xFF)
+        return 0; /* no data */
+
+    /* Parse: [0|CHAN(2:0)|D(11:8)] [D(7:0)] */
+    int v0 = ((buf[0] & 0x0F) << 8) | buf[1];
+    int v1 = ((buf[2] & 0x0F) << 8) | buf[3];
+
+    /* Калибровка (из libTouch.so) */
+    if (v0 > 0) {
+        *rx = (4096 - v0) * 320 / 4096;
+        *ry = v1 * 240 / 4096;
+    }
+    return 1;
+}
+
+/* check_nirq — для будущего использования когда разберёмся с GPIO 0 */
+/* static int check_nirq(void) { return (gr(0x620) & 1) == 0; } */
+
+/* Touch polling thread — без NIRQ, просто опрашиваем SX8650 */
+static int touch_fn(void *data)
+{
+    int x, y, was_pressed = 0;
+    int no_touch_count = 0;
+
+    while (!kthread_should_stop()) {
+        if (sx8650_read_xy(&x, &y)) {
+            touch_x = x;
+            touch_y = y;
+            touch_pressed = 1;
+            no_touch_count = 0;
+            if (!was_pressed)
+                pr_info("lcd_drv: touch DOWN x=%d y=%d\n", x, y);
+            was_pressed = 1;
+        } else {
+            no_touch_count++;
+            if (no_touch_count > 3 && was_pressed) {
+                touch_pressed = 0;
+                was_pressed = 0;
+                pr_info("lcd_drv: touch UP\n");
+            }
+        }
+
+        /* Re-enable pen detect after each read */
+        i2c_raw_start();
+        gw(SM0_DATAOUT, 0x90);
+        gw(SM0_STATUS, 2);
+        udelay(150);
+
+        msleep(50);
+    }
+    return 0;
+}
+
+/* ioctl: 0=flush, 1=read touch {x,y,pressed} */
 static long lcd_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
-    if (cmd == 0) { fb_dirty = 1; return 0; }
+    if (cmd == 0) {
+        fb_dirty = 1;
+        return 0;
+    }
+    if (cmd == 1) {
+        int data[3] = { touch_x, touch_y, touch_pressed };
+        if (copy_to_user((void __user *)arg, data, sizeof(data)))
+            return -EFAULT;
+        return 0;
+    }
     return -ENOTTY;
 }
 
@@ -324,8 +509,14 @@ static int __init lcd_drv_init(void)
     memset(framebuffer, 0, FB_SIZE);
     lcd_flush_fb();
 
+    /* SX8650 touchscreen init */
+    sx8650_hw_init();
+
     /* Start render thread */
     render_thread = kthread_run(render_fn, NULL, "lcd_render");
+
+    /* Start touch thread */
+    touch_thread = kthread_run(touch_fn, NULL, "lcd_touch");
 
     pr_info("lcd_drv: /dev/lcd ready (fb=%dx%d, %d bytes, fps=%d)\n",
             LCD_W, LCD_H, FB_SIZE, target_fps);
@@ -334,6 +525,7 @@ static int __init lcd_drv_init(void)
 
 static void __exit lcd_drv_exit(void)
 {
+    if (touch_thread) kthread_stop(touch_thread);
     if (render_thread) kthread_stop(render_thread);
     misc_deregister(&lcd_dev);
     vfree(framebuffer);
