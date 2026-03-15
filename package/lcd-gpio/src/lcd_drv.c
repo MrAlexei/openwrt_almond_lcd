@@ -355,56 +355,79 @@ static void sx8650_hw_init(void)
     pr_info("lcd_drv: SX8650 init done (direct I2C)\n");
 }
 
-static int sx8650_read_xy(int *rx, int *ry)
+/* Прочитать один канал: cmd = 0x80 | (chan << 4) | 0x01 */
+static int i2c_read_channel(u8 chan_cmd, u8 *hi, u8 *lo)
 {
-    u8 buf[4];
-    int i;
-
-    /* Read channel data: just do I2C read 4 bytes */
     gw(SM0_DATA, 0x48);
     gw(SM0_START, 0); udelay(10);
 
-    /* Manual convert cmd */
-    gw(SM0_DATAOUT, 0x81);
+    gw(SM0_DATAOUT, chan_cmd);
     gw(SM0_STATUS, 2); udelay(150);
     gw(SM0_START, 0); udelay(10);
 
-    /* Switch to read */
-    gw(SM0_DATAOUT, 0x91); /* 0x48<<1 | 1 */
+    gw(SM0_DATAOUT, 0x91);  /* read */
     gw(SM0_STATUS, 2); udelay(150);
 
     gw(SM0_CFG, 0xFA);
     gw(SM0_START, 0); udelay(10);
 
-    /* Read 4 bytes */
-    for (i = 0; i < 4; i++) {
-        gw(SM0_START, 1);
-        gw(SM0_START, 1);
-        udelay(10);
-        gw(SM0_STATUS, (i < 3) ? 1 : 2); /* ACK except last=NACK */
-        udelay(150);
-        buf[i] = gr(SM0_DATAIN) & 0xFF;
-        udelay(150);
-    }
+    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
+    gw(SM0_STATUS, 1); udelay(150);
+    *hi = gr(SM0_DATAIN) & 0xFF; udelay(150);
 
-    /* Stop */
+    gw(SM0_START, 1); gw(SM0_START, 1); udelay(10);
+    gw(SM0_STATUS, 2); udelay(150);
+    *lo = gr(SM0_DATAIN) & 0xFF;
+
     gw(SM0_START, 0); udelay(10);
     gw(SM0_START, 1);
-    gw(SM0_CTL1, 0x8064800E);
+    gw(SM0_CTL1, 0x8064800E); udelay(10);
 
-    if (buf[0] == 0xFF && buf[1] == 0xFF)
-        return 0; /* no data */
+    return (*hi != 0xFF || *lo != 0xFF) ? 1 : 0;
+}
 
-    /* Parse: [0|CHAN(2:0)|D(11:8)] [D(7:0)] */
-    int v0 = ((buf[0] & 0x0F) << 8) | buf[1];
-    int v1 = ((buf[2] & 0x0F) << 8) | buf[3];
+static int sx8650_read_xy(int *rx, int *ry)
+{
+    u8 h1, l1, h2, l2;
+    int raw_x = 0, raw_y = 0;
 
-    /* Калибровка (из libTouch.so) */
-    if (v0 > 0) {
-        *rx = (4096 - v0) * 320 / 4096;
-        *ry = v1 * 240 / 4096;
+    /*
+     * Manual mode commands (даташит Table 8):
+     * 0x81 = Manual + Read + Channel 0 (X)
+     * 0x91 = Manual + Read + Channel 1 (Y)
+     * Format: 1|MMM|CCCC where M=000(manual), C=channel+flags
+     * 0x81 = 1_000_0001 = manual, X channel
+     * 0x91 = 1_001_0001 = ??? или просто 0x81 и ch определяется ChanMsk
+     *
+     * Из реверса: cmd 0x81 читает следующий готовый канал.
+     * Два последовательных чтения дают X и Y.
+     */
+
+    /* Чтение 1: cmd 0x81 (работает, даёт Y) */
+    if (i2c_read_channel(0x81, &h1, &l1)) {
+        int ch = (h1 >> 4) & 7;
+        int val = ((h1 & 0x0F) << 8) | l1;
+        if (ch == 0) raw_x = val;
+        if (ch == 1) raw_y = val;
     }
-    return 1;
+
+    udelay(500);
+
+    /* Чтение 2: cmd 0x81 (повторное — может дать X) */
+    if (i2c_read_channel(0x81, &h2, &l2)) {
+        int ch = (h2 >> 4) & 7;
+        int val = ((h2 & 0x0F) << 8) | l2;
+        if (ch == 0) raw_x = val;
+        if (ch == 1) raw_y = val;
+    }
+
+    if (raw_x > 0 || raw_y > 0) {
+        *rx = (raw_x > 0) ? (4096 - raw_x) * 320 / 4096 : 160;
+        *ry = (raw_y > 0) ? raw_y * 240 / 4096 : 120;
+        pr_info("lcd_drv: X=%d Y=%d → x=%d y=%d\n", raw_x, raw_y, *rx, *ry);
+        return 1;
+    }
+    return 0;
 }
 
 /* check_nirq — для будущего использования когда разберёмся с GPIO 0 */
@@ -423,7 +446,7 @@ static int touch_fn(void *data)
             touch_pressed = 1;
             no_touch_count = 0;
             if (!was_pressed)
-                pr_info("lcd_drv: touch DOWN x=%d y=%d\n", x, y);
+                pr_info("lcd_drv: touch DOWN x=%d y=%d (raw data logged)\n", x, y);
             was_pressed = 1;
         } else {
             no_touch_count++;
